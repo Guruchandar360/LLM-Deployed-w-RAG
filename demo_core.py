@@ -20,6 +20,9 @@ MAX_QUESTIONS_PER_DAY = 40
 MAX_QUESTION_CHARS = 500
 MIN_SCORE = 0.25
 TOP_K = 5
+# Passages embedded per batch. fastembed's default of 256 peaks near 1 GB of memory, the free
+# host's limit; 32 peaks around 340 MB at the same speed (measured on a 100-page PDF).
+EMBED_BATCH_SIZE = 32
 SUMMARY_CHUNKS = 16  # ~1,400 words spread across the document for whole-document questions
 # The study's best config (LLM-Project, RecursiveCharacterTextSplitter): 512 characters, 128 overlap.
 # That is ~90 words, well inside the ~256 tokens MiniLM reads; text beyond that is silently ignored.
@@ -122,7 +125,7 @@ class FastEmbedder:
         self._model = TextEmbedding(model_name)
 
     def embed(self, texts: list[str]) -> np.ndarray:
-        return np.array(list(self._model.embed(texts)), dtype="float32")
+        return np.array(list(self._model.embed(texts, batch_size=EMBED_BATCH_SIZE)), dtype="float32")
 
 
 @dataclass(frozen=True)

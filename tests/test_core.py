@@ -7,6 +7,8 @@ import pytest
 from pypdf import PdfReader
 
 import demo_core as core
+
+REAL_FAST_EMBEDDER = core.FastEmbedder  # the autouse app fixture swaps in a fake
 from conftest import FakeEmbedder, encrypt_pdf, make_pdf
 from demo_core import (
     AT_CAPACITY,
@@ -438,3 +440,23 @@ def test_whole_document_question_uses_spread(index):
 
 def test_system_prompt_says_the_document():
     assert '"the document"' in SYSTEM_PROMPT
+
+
+def test_fast_embedder_uses_small_batches(monkeypatch):
+    """fastembed's default batch of 256 peaks near 1 GB, the free host's limit."""
+    import fastembed
+
+    seen = {}
+
+    class FakeTextEmbedding:
+        def __init__(self, model_name):
+            pass
+
+        def embed(self, texts, batch_size=256):
+            seen["batch_size"] = batch_size
+            return [np.zeros(384, dtype="float32") for _ in texts]
+
+    monkeypatch.setattr(fastembed, "TextEmbedding", FakeTextEmbedding)
+    vectors = REAL_FAST_EMBEDDER().embed(["a", "b", "c"])
+    assert vectors.shape == (3, 384)
+    assert seen["batch_size"] == core.EMBED_BATCH_SIZE == 32
