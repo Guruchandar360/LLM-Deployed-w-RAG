@@ -137,26 +137,46 @@ def test_scores_are_cosine():
 
 ALL_KEYS = {
     "GROQ_API_KEY": "g",
-    "NVIDIA_API_KEY": "n",
-    "NVIDIA_MODEL": "nv/model",
+    "CLOUDFLARE_WORKERS_AI_API_KEY": "cf-key",
+    "CLOUDFLARE_ACCOUNT_ID": "acct123",
     "OPENROUTER_API_KEY": "o",
 }
 
 
 def test_providers_follow_order_and_skip_unset():
-    assert [p.name for p in providers_from_env(ALL_KEYS)] == ["groq", "nvidia", "openrouter"]
+    assert [p.name for p in providers_from_env(ALL_KEYS)] == ["groq", "cloudflare", "openrouter"]
     assert [p.name for p in providers_from_env({"OPENROUTER_API_KEY": "o"})] == ["openrouter"]
-    assert providers_from_env({"NVIDIA_API_KEY": "n"}) == []
+    assert providers_from_env({"CLOUDFLARE_WORKERS_AI_API_KEY": "cf-key"}) == []
+    assert providers_from_env({"CLOUDFLARE_ACCOUNT_ID": "acct123"}) == []
+    assert providers_from_env({"CLOUDFLARE_WORKERS_AI_API_KEY": "cf-key", "CLOUDFLARE_ACCOUNT_ID": ""}) == []
+    assert providers_from_env({"CLOUDFLARE_WORKERS_AI_API_KEY": "", "CLOUDFLARE_ACCOUNT_ID": "acct123"}) == []
     assert providers_from_env({"GROQ_API_KEY": ""}) == []
 
 
 def test_provider_models_and_overrides():
     by_name = {p.name: p for p in providers_from_env(ALL_KEYS)}
     assert by_name["groq"].model == "openai/gpt-oss-120b"
-    assert by_name["openrouter"].model == "openrouter/free"
     assert by_name["groq"].base_url == "https://api.groq.com/openai/v1"
+    assert by_name["openrouter"].model == "openrouter/free"
+    cloudflare = by_name["cloudflare"]
+    assert cloudflare.model == "@cf/openai/gpt-oss-120b"
+    assert cloudflare.base_url == "https://api.cloudflare.com/client/v4/accounts/acct123/ai/v1"
+    assert cloudflare.api_key == "cf-key"
     groq = providers_from_env({"GROQ_API_KEY": "g", "GROQ_MODEL": "qwen/x"})[0]
     assert groq.model == "qwen/x"
+    overridden = providers_from_env({**ALL_KEYS, "CLOUDFLARE_MODEL": "@cf/meta/x"})[1]
+    assert overridden.model == "@cf/meta/x"
+    empty_model = providers_from_env({**ALL_KEYS, "CLOUDFLARE_MODEL": ""})[1]
+    assert empty_model.model == "@cf/openai/gpt-oss-120b"
+
+
+def test_cloudflare_failure_message_never_leaks_key():
+    env = {"CLOUDFLARE_WORKERS_AI_API_KEY": "cf-SECRET999", "CLOUDFLARE_ACCOUNT_ID": "acct123"}
+    err = RuntimeError("401 invalid token cf-SECRET999")
+    with pytest.raises(AllProvidersFailed) as exc:
+        complete(providers_from_env(env), MSGS, call=FakeCall(err))
+    assert "SECRET999" not in str(exc.value)
+    assert "cloudflare" in str(exc.value) and "RuntimeError" in str(exc.value)
 
 
 def test_excerpts_stay_out_of_the_system_message():
@@ -171,7 +191,7 @@ def test_excerpts_stay_out_of_the_system_message():
 
 
 def _providers(n=2, key="k"):
-    names = ["groq", "nvidia", "openrouter"][:n]
+    names = ["groq", "cloudflare", "openrouter"][:n]
     return [Provider(name, "https://x", "m", key) for name in names]
 
 
@@ -198,11 +218,11 @@ def test_complete_uses_first_working_provider():
 
 
 def test_complete_falls_through_on_exception():
-    assert complete(_providers(), MSGS, call=FakeCall(RuntimeError("x"), "B")) == ("B", "nvidia")
+    assert complete(_providers(), MSGS, call=FakeCall(RuntimeError("x"), "B")) == ("B", "cloudflare")
 
 
 def test_complete_falls_through_on_empty_answer():
-    assert complete(_providers(), MSGS, call=FakeCall("   ", "B")) == ("B", "nvidia")
+    assert complete(_providers(), MSGS, call=FakeCall("   ", "B")) == ("B", "cloudflare")
 
 
 def test_failure_message_never_leaks_keys():

@@ -154,22 +154,42 @@ class Provider:
     api_key: str
 
 
-# (name, key variable, model variable, default model or None, base URL), in fallback order.
-PROVIDER_TABLE = [
-    ("groq", "GROQ_API_KEY", "GROQ_MODEL", "openai/gpt-oss-120b", "https://api.groq.com/openai/v1"),
-    ("nvidia", "NVIDIA_API_KEY", "NVIDIA_MODEL", None, "https://integrate.api.nvidia.com/v1"),
-    ("openrouter", "OPENROUTER_API_KEY", "OPENROUTER_MODEL", "openrouter/free", "https://openrouter.ai/api/v1"),
-]
+GROQ_BASE_URL = "https://api.groq.com/openai/v1"
+GROQ_DEFAULT_MODEL = "openai/gpt-oss-120b"
+CLOUDFLARE_BASE_URL = "https://api.cloudflare.com/client/v4/accounts/{account_id}/ai/v1"
+CLOUDFLARE_DEFAULT_MODEL = "@cf/openai/gpt-oss-120b"
+OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
+OPENROUTER_DEFAULT_MODEL = "openrouter/free"
 
 
 def providers_from_env(env: Mapping[str, str]) -> list[Provider]:
-    """Configured providers in fallback order. Empty strings count as unset."""
+    """Configured providers in fallback order: groq, cloudflare, openrouter.
+
+    Empty strings count as unset. Cloudflare needs both its API key and account ID.
+    """
+
+    def get(name: str) -> str:
+        return (env.get(name) or "").strip()
+
     providers = []
-    for name, key_var, model_var, default_model, base_url in PROVIDER_TABLE:
-        key = (env.get(key_var) or "").strip()
-        model = (env.get(model_var) or "").strip() or default_model
-        if key and model:
-            providers.append(Provider(name, base_url, model, key))
+    if get("GROQ_API_KEY"):
+        providers.append(Provider(
+            "groq", GROQ_BASE_URL, get("GROQ_MODEL") or GROQ_DEFAULT_MODEL, get("GROQ_API_KEY"),
+        ))
+    if get("CLOUDFLARE_WORKERS_AI_API_KEY") and get("CLOUDFLARE_ACCOUNT_ID"):
+        providers.append(Provider(
+            "cloudflare",
+            CLOUDFLARE_BASE_URL.format(account_id=get("CLOUDFLARE_ACCOUNT_ID")),
+            get("CLOUDFLARE_MODEL") or CLOUDFLARE_DEFAULT_MODEL,
+            get("CLOUDFLARE_WORKERS_AI_API_KEY"),
+        ))
+    if get("OPENROUTER_API_KEY"):
+        providers.append(Provider(
+            "openrouter",
+            OPENROUTER_BASE_URL,
+            get("OPENROUTER_MODEL") or OPENROUTER_DEFAULT_MODEL,
+            get("OPENROUTER_API_KEY"),
+        ))
     return providers
 
 

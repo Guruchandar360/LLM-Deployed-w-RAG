@@ -87,7 +87,7 @@ def app_env(monkeypatch):
     monkeypatch.setattr(st, "file_uploader", lambda *a, **k: env.upload)
     monkeypatch.setattr(demo_core, "FastEmbedder", FakeEmbedder)
     monkeypatch.setattr(demo_core, "call_provider", env.fake_call)
-    for var in ("NVIDIA_API_KEY", "OPENROUTER_API_KEY", "DEMO_VIDEO_URL"):
+    for var in ("CLOUDFLARE_WORKERS_AI_API_KEY", "CLOUDFLARE_ACCOUNT_ID", "OPENROUTER_API_KEY", "DEMO_VIDEO_URL"):
         monkeypatch.delenv(var, raising=False)
     monkeypatch.setenv("GROQ_API_KEY", "x")
     st.cache_resource.clear()

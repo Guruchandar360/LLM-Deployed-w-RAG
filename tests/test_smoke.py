@@ -26,7 +26,7 @@ class Calls:
 
 
 TWO = {"GROQ_API_KEY": "g", "OPENROUTER_API_KEY": "o"}
-GROQ_NVIDIA = {"GROQ_API_KEY": "g", "NVIDIA_API_KEY": "n", "NVIDIA_MODEL": "nv/m"}
+GROQ_CLOUDFLARE = {"GROQ_API_KEY": "g", "CLOUDFLARE_WORKERS_AI_API_KEY": "c", "CLOUDFLARE_ACCOUNT_ID": "a"}
 
 
 def test_main_all_pass_returns_0(capsys):
@@ -36,9 +36,9 @@ def test_main_all_pass_returns_0(capsys):
 
 
 def test_main_first_fails_second_passes_returns_0(capsys):
-    assert smoke_test.main(GROQ_NVIDIA, call=Calls(RuntimeError("x"), "ok")) == 0
+    assert smoke_test.main(GROQ_CLOUDFLARE, call=Calls(RuntimeError("x"), "ok")) == 0
     out = capsys.readouterr().out
-    assert "FAIL groq" in out and "PASS nvidia" in out
+    assert "FAIL groq" in out and "PASS cloudflare" in out
 
 
 def test_main_all_fail_returns_1():
