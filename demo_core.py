@@ -1,8 +1,10 @@
 """Core logic for the PDF Q&A demo. Everything except drawing the UI."""
 
 import io
+import threading
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from datetime import date, datetime, timezone
 from typing import Protocol
 
 import numpy as np
@@ -218,3 +220,76 @@ def complete(
             return answer.strip(), provider.name
         failures.append(f"{provider.name}: EmptyAnswer")
     raise AllProvidersFailed("; ".join(failures) or "no providers configured")
+
+
+def utc_today() -> date:
+    return datetime.now(timezone.utc).date()
+
+
+class DailyCounter:
+    """Process-wide daily question cap. Resets when the UTC date changes."""
+
+    def __init__(self, limit: int, today: Callable[[], date] = utc_today) -> None:
+        self.limit = limit
+        self._today = today
+        self._lock = threading.Lock()
+        self._day: date | None = None
+        self._count = 0
+
+    def try_acquire(self) -> bool:
+        with self._lock:
+            day = self._today()
+            if day != self._day:
+                self._day, self._count = day, 0
+            if self._count >= self.limit:
+                return False
+            self._count += 1
+            return True
+
+
+OK = "ok"
+NOT_FOUND_STATUS = "not_found"
+INVALID = "invalid"
+SESSION_LIMIT = "session_limit"
+AT_CAPACITY = "at_capacity"
+UNAVAILABLE = "unavailable"
+
+INVALID_TEXT = f"Please type a question under {MAX_QUESTION_CHARS} characters."
+SESSION_LIMIT_TEXT = f"You've used all {MAX_QUESTIONS_PER_SESSION} questions in this session."
+UNAVAILABLE_TEXT = "The AI providers are busy. Try again in a minute."
+
+
+@dataclass(frozen=True)
+class Result:
+    status: str
+    text: str
+    hits: list[Hit]
+    provider: str | None
+
+
+def ask(
+    question: str,
+    index: PdfIndex,
+    providers: list[Provider],
+    counter: DailyCounter,
+    asked_in_session: int,
+    call: Callable[[Provider, list[dict[str, str]]], str] | None = None,
+) -> Result:
+    """Answer one question. Every non-OK result carries text the UI shows as-is."""
+    question = question.strip()
+    if not question or len(question) > MAX_QUESTION_CHARS:
+        return Result(INVALID, INVALID_TEXT, [], None)
+    if asked_in_session >= MAX_QUESTIONS_PER_SESSION:
+        return Result(SESSION_LIMIT, SESSION_LIMIT_TEXT, [], None)
+    hits = index.search(question)
+    if not hits:
+        return Result(NOT_FOUND_STATUS, NOT_FOUND, [], None)
+    if not counter.try_acquire():
+        return Result(AT_CAPACITY, CAPACITY_TEXT, [], None)
+    try:
+        answer, provider = complete(providers, build_messages(question, hits), call=call)
+    except AllProvidersFailed:
+        return Result(UNAVAILABLE, UNAVAILABLE_TEXT, [], None)
+    if answer.strip() == NOT_FOUND:
+        return Result(NOT_FOUND_STATUS, NOT_FOUND, [], provider)
+    return Result(OK, answer, hits, provider)

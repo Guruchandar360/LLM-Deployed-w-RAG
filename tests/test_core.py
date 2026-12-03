@@ -1,4 +1,6 @@
 import io
+import threading
+from datetime import date
 
 import numpy as np
 import pytest
@@ -7,7 +9,15 @@ from pypdf import PdfReader
 import demo_core as core
 from conftest import FakeEmbedder, encrypt_pdf, make_pdf
 from demo_core import (
+    AT_CAPACITY,
+    INVALID,
     NOT_FOUND,
+    NOT_FOUND_STATUS,
+    OK,
+    SESSION_LIMIT,
+    UNAVAILABLE,
+    DailyCounter,
+    ask,
     AllProvidersFailed,
     Hit,
     PdfError,
@@ -206,3 +216,90 @@ def test_failure_message_never_leaks_keys():
 def test_no_providers_raises():
     with pytest.raises(AllProvidersFailed):
         complete([], MSGS)
+
+
+# --- Task 4: limits and ask() ----------------------------------------------
+
+def test_counter_allows_up_to_limit_then_refuses():
+    c = DailyCounter(2)
+    assert [c.try_acquire() for _ in range(3)] == [True, True, False]
+
+
+def test_counter_resets_on_new_utc_day():
+    days = iter([date(2026, 12, 3)] * 3 + [date(2026, 12, 4)])
+    c = DailyCounter(2, today=lambda: next(days))
+    assert [c.try_acquire() for _ in range(3)] == [True, True, False]
+    assert c.try_acquire() is True
+
+
+def test_counter_is_thread_safe():
+    c = DailyCounter(5)
+    results = []
+    barrier = threading.Barrier(20)
+
+    def worker():
+        barrier.wait()
+        results.append(c.try_acquire())
+
+    threads = [threading.Thread(target=worker) for _ in range(20)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert results.count(True) == 5
+
+
+@pytest.fixture
+def index():
+    return PdfIndex.build(PAGES, FakeEmbedder())
+
+
+def _ask(question, index, call, counter=None, asked=0):
+    return ask(question, index, _providers(1), counter or DailyCounter(40), asked, call=call)
+
+
+def test_blank_and_overlong_questions_are_invalid(index):
+    call, counter = FakeCall(), DailyCounter(1)
+    for q in ("", "   ", "x" * 501):
+        assert _ask(q, index, call, counter).status == INVALID
+    assert call.calls == []
+    assert counter.try_acquire() is True
+
+
+def test_session_limit(index):
+    call = FakeCall()
+    assert _ask("refund policy", index, call, asked=10).status == SESSION_LIMIT
+    assert call.calls == []
+
+
+def test_no_relevant_hits_skips_provider_and_cap(index):
+    call, counter = FakeCall(), DailyCounter(1)
+    result = _ask("quantum chromodynamics lattice", index, call, counter)
+    assert result.status == NOT_FOUND_STATUS and result.text == NOT_FOUND
+    assert call.calls == []
+    assert counter.try_acquire() is True
+
+
+def test_at_capacity_when_cap_exhausted(index):
+    call = FakeCall()
+    assert _ask("refund policy", index, call, DailyCounter(0)).status == AT_CAPACITY
+    assert call.calls == []
+
+
+def test_ok_answer_carries_hits_and_provider(index):
+    result = _ask("refund policy", index, FakeCall("Thirty days (p. 1)."))
+    assert result.status == OK
+    assert result.text == "Thirty days (p. 1)."
+    assert result.hits
+    assert result.provider == "groq"
+
+
+def test_model_saying_not_found_is_not_found_status(index):
+    result = _ask("refund policy", index, FakeCall("  " + NOT_FOUND + "\n"))
+    assert result.status == NOT_FOUND_STATUS
+
+
+def test_all_providers_down_is_unavailable(index):
+    result = _ask("refund policy", index, FakeCall(RuntimeError("boom sk-SECRET")))
+    assert result.status == UNAVAILABLE
+    assert "boom" not in result.text and "SECRET" not in result.text
