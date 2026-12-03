@@ -75,7 +75,8 @@ def render_body(message: dict) -> None:
     if message["hits"]:
         with st.expander("Sources"):
             for hit in message["hits"]:
-                st.markdown(f"**Page {hit.page}** (score {hit.score:.2f})")
+                score = f" (score {hit.score:.2f})" if hit.score > 0 else ""
+                st.markdown(f"**Page {hit.page}**{score}")
                 st.text(hit.text[:300])
 
 

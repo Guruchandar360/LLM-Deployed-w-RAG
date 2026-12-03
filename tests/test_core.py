@@ -18,6 +18,7 @@ from demo_core import (
     UNAVAILABLE,
     DailyCounter,
     ask,
+    SYSTEM_PROMPT,
     AllProvidersFailed,
     Hit,
     PdfError,
@@ -26,7 +27,9 @@ from demo_core import (
     build_messages,
     chunk_pages,
     complete,
+    detect_page,
     extract_pages,
+    is_whole_document_question,
     providers_from_env,
 )
 
@@ -199,9 +202,11 @@ class FakeCall:
     def __init__(self, *outcomes):
         self.outcomes = list(outcomes)
         self.calls = []
+        self.messages = []
 
     def __call__(self, provider, messages):
         self.calls.append(provider.name)
+        self.messages.append(messages)
         outcome = self.outcomes.pop(0)
         if isinstance(outcome, Exception):
             raise outcome
@@ -323,3 +328,87 @@ def test_all_providers_down_is_unavailable(index):
     result = _ask("refund policy", index, FakeCall(RuntimeError("boom sk-SECRET")))
     assert result.status == UNAVAILABLE
     assert "boom" not in result.text and "SECRET" not in result.text
+
+
+# --- Whole-document and page questions -------------------------------------
+
+@pytest.mark.parametrize("question, page", [
+    ("what is on page 30", 30),
+    ("what they mentioned in page no 30", 30),
+    ("summarize p. 30", 30),
+    ("pg 12 please", 12),
+    ("Page number 7", 7),
+    ("explain page #4", 4),
+    ("top 5 risks", None),
+    ("what is AI?", None),
+    ("step 3 of the process", None),
+])
+def test_detect_page(question, page):
+    assert detect_page(question) == page
+
+
+@pytest.mark.parametrize("question", [
+    "summarize the pdf",
+    "Summarise this document.",
+    "give me an overview",
+    "what is this document about?",
+    "summary",
+    "summarize the pdf in 3 lines",
+    "tl;dr",
+])
+def test_whole_document_questions(question):
+    assert is_whole_document_question(question)
+
+
+@pytest.mark.parametrize("question", [
+    "summarize the risks caused by ai under 3 lines",
+    "what is AI?",
+    "overview of the GOVERN function",
+    "",
+])
+def test_topic_questions_are_not_whole_document(question):
+    assert not is_whole_document_question(question)
+
+
+def test_spread_picks_evenly_spaced_chunks():
+    pages = [(i, f"page{i} text") for i in range(1, 21)]
+    index = PdfIndex.build(pages, FakeEmbedder())
+    assert [h.page for h in index.spread(4)] == [1, 6, 11, 16]
+    assert len(index.spread(50)) == 20
+
+
+def test_page_hits_returns_that_page_only():
+    index = PdfIndex.build(PAGES, FakeEmbedder())
+    hits = index.page_hits(2)
+    assert [h.page for h in hits] == [2]
+    assert "shipping" in hits[0].text
+    assert index.page_hits(99) == []
+
+
+def test_page_question_sends_only_that_page(index):
+    call = FakeCall("Five business days (p. 2).")
+    result = _ask("what is on page 2", index, call)
+    assert result.status == OK
+    assert [h.page for h in result.hits] == [2]
+    user = call.messages[0][1]["content"]
+    assert "[Page 2]" in user and "[Page 1]" not in user
+
+
+def test_missing_page_says_so_without_provider_or_cap(index):
+    call, counter = FakeCall(), DailyCounter(1)
+    result = _ask("what is on page 99", index, call, counter)
+    assert result.status == NOT_FOUND_STATUS
+    assert "page 99" in result.text
+    assert call.calls == []
+    assert counter.try_acquire() is True
+
+
+def test_whole_document_question_uses_spread(index):
+    call = FakeCall("It covers refunds, shipping and support (p. 1-3).")
+    result = _ask("summarize the pdf", index, call)
+    assert result.status == OK
+    assert sorted(h.page for h in result.hits) == [1, 2, 3]
+
+
+def test_system_prompt_says_the_document():
+    assert '"the document"' in SYSTEM_PROMPT

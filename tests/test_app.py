@@ -80,3 +80,10 @@ def test_new_upload_does_not_reset_question_count(app_env):
     _ask(at, "shipping days")
     assert "Five business days (p. 1)." in _assistant_text(at)
     assert at.caption[0].value == "Questions left: 7"
+
+
+def test_page_question_sources_show_no_score(app_env):
+    app_env.upload = FakeUpload("a.pdf", make_pdf(["refund policy", "shipping takes five days"]))
+    at = _ask(_app(), "what is on page 2")
+    body = " ".join(m.value for m in at.expander[0].markdown)
+    assert "Page 2" in body and "score" not in body
