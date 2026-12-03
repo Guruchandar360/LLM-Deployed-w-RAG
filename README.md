@@ -33,4 +33,4 @@ To check your keys without opening the app, run `python smoke_test.py`. It print
 
 ## Accuracy
 
-The accuracy figures (Hit@5 0.9833 on a 200-question campus set, 0.7367 on SciFact) come from my separate RAG study in [LLM-Project](https://github.com/Guruchandar360/LLM-Project), not from this demo.
+The accuracy figures (Hit@5 0.9833 on a 180-question campus set, 0.7367 on SciFact) come from my separate RAG study in [LLM-Project](https://github.com/Guruchandar360/LLM-Project), not from this demo.
