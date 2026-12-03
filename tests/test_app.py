@@ -120,3 +120,13 @@ def test_new_upload_drops_pending_question(app_env):
     at.run()
     assert at.session_state["pending"] is None
     assert app_env.calls == []
+
+
+def test_sources_show_whole_word_snippets(app_env):
+    words = [f"refundword{i}" for i in range(120)]  # one long page, cut in the panel
+    app_env.upload = FakeUpload("a.pdf", make_pdf([" ".join(words)]))
+    at = _ask(_app(), "what is on page 1")
+    shown = [t.value for t in at.expander[0].text]
+    assert shown and all(t.endswith("...") for t in shown[:-1])
+    for t in shown:
+        assert all(w in words for w in t.strip(".").split())

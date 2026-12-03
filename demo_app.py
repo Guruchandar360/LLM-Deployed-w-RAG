@@ -79,7 +79,7 @@ def render_body(message: dict) -> None:
             for hit in message["hits"]:
                 score = f" (score {hit.score:.2f})" if hit.score > 0 else ""
                 st.markdown(f"**Page {hit.page}**{score}")
-                st.text(hit.text[:300])
+                st.text(core.snippet(hit))
 
 
 def render_message(message: dict) -> None:

@@ -30,6 +30,7 @@ from demo_core import (
     chunk_pages,
     complete,
     detect_page,
+    snippet,
     extract_pages,
     is_whole_document_question,
     providers_from_env,
@@ -460,3 +461,64 @@ def test_fast_embedder_uses_small_batches(monkeypatch):
     vectors = REAL_FAST_EMBEDDER().embed(["a", "b", "c"])
     assert vectors.shape == (3, 384)
     assert seen["batch_size"] == core.EMBED_BATCH_SIZE == 32
+
+
+# --- Sources panel snippets (display only) ---------------------------------
+
+def test_chunks_record_page_edges():
+    page = " ".join(f"w{i}" for i in range(10))
+    first, middle, last = chunk_pages([(1, page)], chunk_chars=11, overlap_chars=2)
+    assert (first.starts_page, first.ends_page) == (True, False)
+    assert (middle.starts_page, middle.ends_page) == (False, False)
+    assert (last.starts_page, last.ends_page) == (False, True)
+    only = chunk_pages([(2, "short page")])[0]
+    assert (only.starts_page, only.ends_page) == (True, True)
+
+
+def test_hits_carry_page_edges_but_keep_full_text():
+    page = " ".join(f"w{i % 50}" for i in range(400))  # several chunks on one page
+    index = PdfIndex.build([(1, page)], FakeEmbedder())
+    hits = index.page_hits(1)
+    assert [h.text for h in hits] == [c.text for c in index.chunks]  # search text untouched
+    assert hits[0].starts_page and not hits[0].ends_page
+    assert not hits[-1].starts_page and hits[-1].ends_page
+
+
+def test_snippet_short_whole_page_is_unchanged():
+    assert snippet(Hit("Refunds take 30 days.", 1, 0.9)) == "Refunds take 30 days."
+
+
+def test_snippet_drops_partial_word_at_length_cut():
+    hit = Hit("alpha beta gamma delta", 1, 0.9)
+    assert snippet(hit, limit=13) == "alpha beta..."   # "ga" of gamma dropped
+    assert snippet(hit, limit=10) == "alpha beta..."   # cut falls on a word boundary
+
+
+def test_snippet_marks_cut_start_and_drops_its_first_word():
+    hit = Hit("them. Characteristics of trustworthy AI", 17, 0.8, starts_page=False, ends_page=True)
+    assert snippet(hit) == "...Characteristics of trustworthy AI"
+
+
+def test_snippet_marks_cut_end_of_chunk():
+    hit = Hit("valid and safe", 17, 0.8, starts_page=True, ends_page=False)
+    assert snippet(hit) == "valid and safe..."
+
+
+def test_snippet_drops_hyphenated_fragment_at_cut_end():
+    hit = Hit("accountable and trans-", 17, 0.8, starts_page=True, ends_page=False)
+    assert snippet(hit) == "accountable and..."
+
+
+def test_snippet_never_cuts_inside_a_word():
+    words = [f"word{i}" for i in range(200)]
+    hit = Hit(" ".join(words), 1, 0.5, starts_page=False, ends_page=False)
+    shown = snippet(hit)
+    assert shown.startswith("...") and shown.endswith("...")
+    body = shown[3:-3].split()
+    assert all(w in words for w in body)
+    assert len(shown) <= core.SNIPPET_CHARS + 6
+
+
+def test_snippet_drops_both_halves_of_a_hyphenated_word_at_cut_start():
+    hit = Hit("at- tributes, accountability and transparency", 17, 0.8, starts_page=False, ends_page=True)
+    assert snippet(hit) == "...accountability and transparency"

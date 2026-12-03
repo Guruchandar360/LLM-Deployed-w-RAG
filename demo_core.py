@@ -76,6 +76,8 @@ def extract_pages(data: bytes) -> list[tuple[int, str]]:
 class Chunk:
     text: str
     page: int
+    starts_page: bool = True  # display only: False when the chunk begins mid-page
+    ends_page: bool = True    # display only: False when the page continues after it
 
 
 def chunk_pages(
@@ -100,7 +102,7 @@ def chunk_pages(
             while end < len(words) and length + 1 + len(words[end]) <= chunk_chars:
                 length += 1 + len(words[end])
                 end += 1
-            chunks.append(Chunk(" ".join(words[start:end]), page))
+            chunks.append(Chunk(" ".join(words[start:end]), page, start == 0, end >= len(words)))
             if end >= len(words):
                 break
             # Step back over trailing words that fit in the overlap, but always move forward.
@@ -133,6 +135,42 @@ class Hit:
     text: str
     page: int
     score: float
+    starts_page: bool = True
+    ends_page: bool = True
+
+
+def _hit(chunk: Chunk, score: float) -> Hit:
+    return Hit(chunk.text, chunk.page, score, chunk.starts_page, chunk.ends_page)
+
+
+SNIPPET_CHARS = 300  # how much of each passage the Sources panel shows
+
+
+def snippet(hit: Hit, limit: int = SNIPPET_CHARS) -> str:
+    """Display text for the Sources panel: whole words only, with "..." at every cut edge.
+
+    Display only. The full hit.text is what search and the AI use.
+    """
+    words = hit.text.split()
+    cut_start = not hit.starts_page
+    if cut_start:
+        # The first word after a cut may be a fragment; if it is a hyphenated
+        # line-break piece like "at-", its other half ("tributes,") goes too.
+        while len(words) > 1:
+            dropped = words.pop(0)
+            if not dropped.endswith("-"):
+                break
+    text = " ".join(words)
+    cut_end = not hit.ends_page
+    if len(text) > limit:
+        cut_end = True
+        head = text[:limit]
+        if text[limit] != " " and " " in head:
+            head = head.rsplit(" ", 1)[0]  # drop the partial word at the cut
+        text = head.rstrip()
+    if cut_end and text.endswith("-") and " " in text:
+        text = text.rsplit(" ", 1)[0]  # drop a hyphenated fragment like "trans-"
+    return ("..." if cut_start else "") + text + ("..." if cut_end else "")
 
 
 def _normalize(vectors: np.ndarray) -> np.ndarray:
@@ -159,7 +197,7 @@ class PdfIndex:
         scores = self.vectors @ q
         order = np.argsort(-scores, kind="stable")
         hits = [
-            Hit(self.chunks[i].text, self.chunks[i].page, float(scores[i]))
+            _hit(self.chunks[i], float(scores[i]))
             for i in order
             if scores[i] >= min_score
         ]
@@ -169,11 +207,11 @@ class PdfIndex:
         """n chunks evenly spaced through the document, for whole-document questions."""
         total = len(self.chunks)
         picks = sorted({i * total // n for i in range(n)}) if total > n else range(total)
-        return [Hit(self.chunks[i].text, self.chunks[i].page, 0.0) for i in picks]
+        return [_hit(self.chunks[i], 0.0) for i in picks]
 
     def page_hits(self, page: int) -> list[Hit]:
         """Every chunk from one page, in order. Empty if the page has no text."""
-        return [Hit(c.text, c.page, 0.0) for c in self.chunks if c.page == page]
+        return [_hit(c, 0.0) for c in self.chunks if c.page == page]
 
 
 @dataclass(frozen=True)
