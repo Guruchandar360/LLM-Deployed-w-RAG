@@ -68,31 +68,55 @@ if file_key != state.file_key:
 if state.upload_error:
     st.error(state.upload_error)
 
-# Read the question before drawing, so the count and history shown are current.
+
+
+def render_body(message: dict) -> None:
+    st.markdown(message["content"])
+    if message["hits"]:
+        with st.expander("Sources"):
+            for hit in message["hits"]:
+                st.markdown(f"**Page {hit.page}** (score {hit.score:.2f})")
+                st.text(hit.text[:300])
+
+
+def render_message(message: dict) -> None:
+    with st.chat_message(message["role"]):
+        render_body(message)
+
+
+def questions_left() -> str:
+    return f"Questions left: {max(0, core.MAX_QUESTIONS_PER_SESSION - state.asked)}"
+
+
+# The count sits above the chat, but is only final after a new question is
+# answered, so draw it into a placeholder and fill it in at the end.
+count_slot = st.empty()
+count_slot.caption(questions_left())
+for message in state.history:
+    render_message(message)
+
 question = st.chat_input("Ask a question about your PDF", disabled=state.index is None)
 if question and state.index is not None:
-    result = core.ask(
-        question,
-        state.index,
-        core.providers_from_env(settings),
-        get_counter(),
-        state.asked,
-    )
-    if result.status not in (core.SESSION_LIMIT, core.AT_CAPACITY, core.INVALID):
-        state.asked += 1
-    text = result.text
-    if result.status in (core.AT_CAPACITY, core.UNAVAILABLE):
-        text = with_video(text, video_url)
-    state.history.append({"role": "user", "content": question, "hits": []})
-    state.history.append({"role": "assistant", "content": text, "hits": result.hits})
+    # Show the question straight away, then wait for the answer under a spinner.
+    user_message = {"role": "user", "content": question, "hits": []}
+    state.history.append(user_message)
+    render_message(user_message)
+    with st.chat_message("assistant"):
+        with st.spinner("Thinking..."):
+            result = core.ask(
+                question,
+                state.index,
+                core.providers_from_env(settings),
+                get_counter(),
+                state.asked,
+            )
+        if result.status not in (core.SESSION_LIMIT, core.AT_CAPACITY, core.INVALID):
+            state.asked += 1
+        text = result.text
+        if result.status in (core.AT_CAPACITY, core.UNAVAILABLE):
+            text = with_video(text, video_url)
+        answer = {"role": "assistant", "content": text, "hits": result.hits}
+        state.history.append(answer)
+        render_body(answer)  # fill the same bubble the spinner was in
 
-st.caption(f"Questions left: {max(0, core.MAX_QUESTIONS_PER_SESSION - state.asked)}")
-
-for message in state.history:
-    with st.chat_message(message["role"]):
-        st.markdown(message["content"])
-        if message["hits"]:
-            with st.expander("Sources"):
-                for hit in message["hits"]:
-                    st.markdown(f"**Page {hit.page}** (score {hit.score:.2f})")
-                    st.text(hit.text[:300])
+count_slot.caption(questions_left())
