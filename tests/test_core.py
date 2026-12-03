@@ -6,7 +6,7 @@ from pypdf import PdfReader
 
 import demo_core as core
 from conftest import FakeEmbedder, encrypt_pdf, make_pdf
-from demo_core import PdfError, extract_pages
+from demo_core import Chunk, PdfError, PdfIndex, chunk_pages, extract_pages
 
 
 def test_make_pdf_has_one_page_per_string():
@@ -61,3 +61,51 @@ def test_encrypted_pdf_raises():
 def test_scanned_pdf_raises():
     with pytest.raises(PdfError, match="no selectable text"):
         extract_pages(make_pdf(["", ""]))
+
+
+# --- Task 2: chunking and search -------------------------------------------
+
+def test_chunk_overlap_and_coverage():
+    page = " ".join(f"w{i}" for i in range(10))
+    chunks = chunk_pages([(1, page)], chunk_words=4, overlap=1)
+    assert [c.text for c in chunks] == ["w0 w1 w2 w3", "w3 w4 w5 w6", "w6 w7 w8 w9"]
+    assert all(c.page == 1 for c in chunks)
+
+
+def test_chunks_never_cross_pages():
+    chunks = chunk_pages([(1, "a b c"), (2, "d e f")], chunk_words=10, overlap=2)
+    assert [c.page for c in chunks] == [1, 2]
+
+
+def test_overlap_must_be_smaller_than_chunk():
+    with pytest.raises(ValueError):
+        chunk_pages([(1, "a b c d e")], 4, 4)
+
+
+PAGES = [
+    (1, "refund policy allows returns within thirty days"),
+    (2, "shipping takes five business days"),
+    (3, "contact support by email"),
+]
+
+
+def test_search_finds_relevant_page():
+    index = PdfIndex.build(PAGES, FakeEmbedder())
+    assert index.search("refund policy returns")[0].page == 1
+
+
+def test_unrelated_question_returns_nothing():
+    index = PdfIndex.build(PAGES, FakeEmbedder())
+    assert index.search("quantum chromodynamics lattice") == []
+
+
+def test_top_k_and_ordering():
+    pages = [(i, f"common word{i} " + "filler " * i) for i in range(1, 11)]
+    hits = PdfIndex.build(pages, FakeEmbedder()).search("common", top_k=3, min_score=0.0)
+    assert len(hits) == 3
+    assert hits[0].score >= hits[1].score >= hits[2].score
+
+
+def test_scores_are_cosine():
+    index = PdfIndex.build(PAGES, FakeEmbedder())
+    assert index.search(PAGES[1][1])[0].score == pytest.approx(1.0)
