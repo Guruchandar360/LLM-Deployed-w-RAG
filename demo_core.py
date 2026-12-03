@@ -1,7 +1,9 @@
 """Core logic for the PDF Q&A demo. Everything except drawing the UI."""
 
 import io
+import os
 import threading
+import tomllib
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
@@ -293,3 +295,18 @@ def ask(
     if answer.strip() == NOT_FOUND:
         return Result(NOT_FOUND_STATUS, NOT_FOUND, [], provider)
     return Result(OK, answer, hits, provider)
+
+
+def load_env(
+    secrets_path: str = ".streamlit/secrets.toml",
+    environ: Mapping[str, str] = os.environ,
+) -> dict[str, str]:
+    """Values from the secrets TOML, overridden by environ. A missing file is not an error."""
+    values: dict[str, str] = {}
+    try:
+        with open(secrets_path, "rb") as f:
+            values = {k: str(v) for k, v in tomllib.load(f).items()}
+    except FileNotFoundError:
+        pass
+    values.update(environ)
+    return values
