@@ -20,9 +20,11 @@ MAX_QUESTIONS_PER_DAY = 40
 MAX_QUESTION_CHARS = 500
 MIN_SCORE = 0.25
 TOP_K = 5
-SUMMARY_CHUNKS = 8  # passages spread across the document for whole-document questions
-CHUNK_WORDS = 380   # word-based approximation of the study's 512 tokens
-OVERLAP_WORDS = 95  # word-based approximation of the study's 128 tokens
+SUMMARY_CHUNKS = 16  # ~1,400 words spread across the document for whole-document questions
+# The study's best config (LLM-Project, RecursiveCharacterTextSplitter): 512 characters, 128 overlap.
+# That is ~90 words, well inside the ~256 tokens MiniLM reads; text beyond that is silently ignored.
+CHUNK_CHARS = 512
+OVERLAP_CHARS = 128
 
 NOT_FOUND = "I couldn't find that in this document."
 NOTICE = (
@@ -75,22 +77,35 @@ class Chunk:
 
 def chunk_pages(
     pages: list[tuple[int, str]],
-    chunk_words: int = CHUNK_WORDS,
-    overlap: int = OVERLAP_WORDS,
+    chunk_chars: int = CHUNK_CHARS,
+    overlap_chars: int = OVERLAP_CHARS,
 ) -> list[Chunk]:
-    """Split each page into overlapping word windows. Chunks never cross pages."""
-    if not 0 <= overlap < chunk_words:
-        raise ValueError("overlap must be at least 0 and smaller than chunk_words")
-    step = chunk_words - overlap
+    """Split each page into overlapping windows of whole words, at most chunk_chars long.
+
+    Each window after the first starts with the last words of the previous one, up to
+    overlap_chars. A single word longer than chunk_chars becomes its own chunk.
+    Chunks never cross pages.
+    """
+    if not 0 <= overlap_chars < chunk_chars:
+        raise ValueError("overlap_chars must be at least 0 and smaller than chunk_chars")
     chunks = []
     for page, text in pages:
         words = text.split()
         start = 0
         while start < len(words):
-            chunks.append(Chunk(" ".join(words[start:start + chunk_words]), page))
-            if start + chunk_words >= len(words):
+            end, length = start + 1, len(words[start])
+            while end < len(words) and length + 1 + len(words[end]) <= chunk_chars:
+                length += 1 + len(words[end])
+                end += 1
+            chunks.append(Chunk(" ".join(words[start:end]), page))
+            if end >= len(words):
                 break
-            start += step
+            # Step back over trailing words that fit in the overlap, but always move forward.
+            next_start, overlap = end, 0
+            while next_start - 1 > start and overlap + len(words[next_start - 1]) + 1 <= overlap_chars + 1:
+                overlap += len(words[next_start - 1]) + 1
+                next_start -= 1
+            start = next_start
     return chunks
 
 

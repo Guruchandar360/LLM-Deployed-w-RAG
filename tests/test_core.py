@@ -90,21 +90,47 @@ def test_scanned_pdf_raises():
 
 # --- Task 2: chunking and search -------------------------------------------
 
+def test_chunk_defaults_match_the_study():
+    # LLM-Project's best config: RecursiveCharacterTextSplitter(chunk_size=512, chunk_overlap=128),
+    # which counts characters.
+    assert core.CHUNK_CHARS == 512
+    assert core.OVERLAP_CHARS == 128
+
+
 def test_chunk_overlap_and_coverage():
-    page = " ".join(f"w{i}" for i in range(10))
-    chunks = chunk_pages([(1, page)], chunk_words=4, overlap=1)
+    page = " ".join(f"w{i}" for i in range(10))  # each word is 2 characters
+    chunks = chunk_pages([(1, page)], chunk_chars=11, overlap_chars=2)
     assert [c.text for c in chunks] == ["w0 w1 w2 w3", "w3 w4 w5 w6", "w6 w7 w8 w9"]
     assert all(c.page == 1 for c in chunks)
 
 
 def test_chunks_never_cross_pages():
-    chunks = chunk_pages([(1, "a b c"), (2, "d e f")], chunk_words=10, overlap=2)
+    chunks = chunk_pages([(1, "a b c"), (2, "d e f")], chunk_chars=100, overlap_chars=10)
     assert [c.page for c in chunks] == [1, 2]
 
 
 def test_overlap_must_be_smaller_than_chunk():
     with pytest.raises(ValueError):
-        chunk_pages([(1, "a b c d e")], 4, 4)
+        chunk_pages([(1, "a b c d e")], 10, 10)
+
+
+def test_word_longer_than_chunk_becomes_its_own_chunk():
+    long_word = "x" * 600
+    chunks = chunk_pages([(1, f"a {long_word} b")])
+    assert [c.text for c in chunks] == ["a", long_word, "b"]
+
+
+def test_default_chunks_fit_the_embedding_window():
+    """MiniLM reads only ~256 tokens; every default chunk must stay well inside that."""
+    words = [f"word{i % 50}" for i in range(3000)]
+    chunks = chunk_pages([(1, " ".join(words))])
+    assert all(len(c.text) <= 512 for c in chunks)
+    assert all(len(c.text.split()) <= 120 for c in chunks)
+    # consecutive chunks overlap, and together they cover the whole page
+    for a, b in zip(chunks, chunks[1:]):
+        assert b.text.split()[0] in a.text.split()
+    assert chunks[0].text.split()[0] == "word0"
+    assert chunks[-1].text.split()[-1] == words[-1]
 
 
 PAGES = [
