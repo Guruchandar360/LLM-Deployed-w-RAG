@@ -42,6 +42,7 @@ state.setdefault("file_key", None)
 state.setdefault("upload_error", None)
 state.setdefault("history", [])
 state.setdefault("asked", 0)
+state.setdefault("pending", None)  # a question waiting for its answer
 
 st.title("Ask your PDF")
 st.info(core.NOTICE)
@@ -55,6 +56,7 @@ file_key = f"{uploaded.name}:{uploaded.size}" if uploaded is not None else None
 if file_key != state.file_key:
     state.file_key = file_key
     state.history = []  # a new document starts a new chat; the question count stays
+    state.pending = None
     state.index = None
     state.upload_error = None
     if uploaded is not None:
@@ -96,28 +98,34 @@ count_slot.caption(questions_left())
 for message in state.history:
     render_message(message)
 
-question = st.chat_input("Ask a question about your PDF", disabled=state.index is None)
-if question and state.index is not None:
-    # Show the question straight away, then wait for the answer under a spinner.
-    user_message = {"role": "user", "content": question, "hits": []}
-    state.history.append(user_message)
-    render_message(user_message)
+# While a question is pending the chat box is disabled, so a second question
+# can't interrupt the run that is fetching the first answer.
+question = st.chat_input(
+    "Ask a question about your PDF",
+    disabled=state.index is None or state.pending is not None,
+)
+if question and state.index is not None and state.pending is None:
+    state.history.append({"role": "user", "content": question, "hits": []})
+    state.pending = question
+    st.rerun()  # redraw with the question shown and the chat box locked
+
+if state.pending is not None and state.index is not None:
     with st.chat_message("assistant"):
         with st.spinner("Thinking..."):
             result = core.ask(
-                question,
+                state.pending,
                 state.index,
                 core.providers_from_env(settings),
                 get_counter(),
                 state.asked,
             )
-        if result.status not in (core.SESSION_LIMIT, core.AT_CAPACITY, core.INVALID):
-            state.asked += 1
-        text = result.text
-        if result.status in (core.AT_CAPACITY, core.UNAVAILABLE):
-            text = with_video(text, video_url)
-        answer = {"role": "assistant", "content": text, "hits": result.hits}
-        state.history.append(answer)
-        render_body(answer)  # fill the same bubble the spinner was in
+    if result.status not in (core.SESSION_LIMIT, core.AT_CAPACITY, core.INVALID):
+        state.asked += 1
+    text = result.text
+    if result.status in (core.AT_CAPACITY, core.UNAVAILABLE):
+        text = with_video(text, video_url)
+    state.history.append({"role": "assistant", "content": text, "hits": result.hits})
+    state.pending = None
+    st.rerun()  # redraw with the answer in place and the chat box unlocked
 
 count_slot.caption(questions_left())

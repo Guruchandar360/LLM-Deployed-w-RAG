@@ -1,0 +1,3 @@
+[server]
+# Keep the upload box in step with demo_core.MAX_PDF_MB (a test checks this).
+maxUploadSize = 10

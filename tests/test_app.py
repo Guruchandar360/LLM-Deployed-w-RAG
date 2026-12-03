@@ -87,3 +87,36 @@ def test_page_question_sources_show_no_score(app_env):
     at = _ask(_app(), "what is on page 2")
     body = " ".join(m.value for m in at.expander[0].markdown)
     assert "Page 2" in body and "score" not in body
+
+
+def test_upload_box_limit_matches_core_limit():
+    import tomllib
+
+    config_path = Path(APP).parent / ".streamlit" / "config.toml"
+    with open(config_path, "rb") as f:
+        config = tomllib.load(f)
+    assert config["server"]["maxUploadSize"] == core.MAX_PDF_MB
+
+
+def test_pending_question_is_answered_and_cleared(app_env):
+    """A question queued by an earlier run (e.g. one cut short) is answered on the next run."""
+    app_env.upload = FakeUpload("a.pdf", REFUND_PDF)
+    at = _app()
+    at.session_state["history"] = [{"role": "user", "content": "refund policy", "hits": []}]
+    at.session_state["pending"] = "refund policy"
+    at.run()
+    assert not at.exception
+    assert app_env.answer in _assistant_text(at)
+    assert at.session_state["pending"] is None
+    assert at.caption[0].value == "Questions left: 9"
+    assert at.chat_input[0].disabled is False
+
+
+def test_new_upload_drops_pending_question(app_env):
+    app_env.upload = FakeUpload("a.pdf", REFUND_PDF)
+    at = _app()
+    at.session_state["pending"] = "refund policy"
+    app_env.upload = FakeUpload("b.pdf", make_pdf(["shipping takes five business days"]))
+    at.run()
+    assert at.session_state["pending"] is None
+    assert app_env.calls == []
