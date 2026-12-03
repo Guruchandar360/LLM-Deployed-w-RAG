@@ -35,3 +35,15 @@ class FakeEmbedder:
             if norm:
                 out[row] /= norm
         return out
+
+
+def encrypt_pdf(data: bytes, pw: str) -> bytes:
+    import io
+
+    from pypdf import PdfReader, PdfWriter
+
+    writer = PdfWriter(clone_from=PdfReader(io.BytesIO(data)))
+    writer.encrypt(pw)
+    buf = io.BytesIO()
+    writer.write(buf)
+    return buf.getvalue()
